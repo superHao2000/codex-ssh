@@ -1,0 +1,63 @@
+# Dependencies and package-manager caches
+node_modules/
+.pnpm-store/
+.npm/
+
+# Generated application and distributable runtime
+/dist/
+/runtime/
+.runtime-build-*/
+runtime.backup-*/
+*.tsbuildinfo
+
+# Local-only content outside the Codex SSH workspace
+/plugins/
+
+# Test output and tooling caches
+test-results/
+playwright-report/
+blob-report/
+coverage/
+.nyc_output/
+.vitest-cache/
+.vite/
+.vitest/
+
+# Local agent and editor state
+.superpowers/
+.codex/
+.idea/
+.vscode/
+
+# Local environment, credentials, and key material
+.env
+.env.*
+!.env.example
+profiles.json
+known-hosts.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.ppk
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+id_ecdsa_sk
+id_ed25519_sk
+
+# Operating-system files and temporary editor output
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*.orig
+*.rej
+*~

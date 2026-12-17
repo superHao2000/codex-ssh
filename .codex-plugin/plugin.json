@@ -1,0 +1,15 @@
+{
+  "name": "ssh-manager",
+  "version": "0.2.2",
+  "description": "在 Codex 侧栏中保存 SSH 连接、打开终端并让 Agent 执行远程命令。",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "SSH",
+    "shortDescription": "在 Codex 中管理 SSH 连接",
+    "longDescription": "从 Codex 侧栏打开 SSH 客户端，安全保存连接资料并使用交互终端。",
+    "developerName": "Codex SSH",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive"]
+  }
+}
