@@ -97,10 +97,11 @@ try {
   });
   let result;
   try {
-    // pnpm 11 on Windows exposes npm_execpath as the native pnpm.exe wrapper.
-    // Passing that file to Node makes Node try to parse the executable as JS.
-    const command = process.platform === "win32" ? pnpmScript : process.execPath;
-    const args = process.platform === "win32" ? pnpmArgs : [pnpmScript, ...pnpmArgs];
+    // Windows may expose npm_execpath as either a native pnpm.exe or a JavaScript entry point.
+    // Run JavaScript entry points through Node, and execute only the native .exe directly.
+    const isNativeWindowsExecutable = process.platform === "win32" && /\.exe$/i.test(pnpmScript);
+    const command = isNativeWindowsExecutable ? pnpmScript : process.execPath;
+    const args = isNativeWindowsExecutable ? pnpmArgs : [pnpmScript, ...pnpmArgs];
     result = spawnSync(command, args, {
       cwd: packageRoot,
       stdio: "inherit",
