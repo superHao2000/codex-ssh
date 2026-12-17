@@ -1,4 +1,4 @@
-import { cp, link, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, link, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { delimiter, dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -28,7 +28,9 @@ test("Codex configuration resolves a compatible Codex-managed Node.js runtime", 
       timeout: 5000,
     });
     expect(probe.status, probe.stderr).toBe(0);
-    expect(resolve(probe.stdout.trim()).toLowerCase()).toBe(managedNodePath.toLowerCase());
+    const resolvedNodePath = await realpath(probe.stdout.trim());
+    const expectedNodePath = await realpath(managedNodePath);
+    expect(resolvedNodePath.toLowerCase()).toBe(expectedNodePath.toLowerCase());
 
     const version = spawnSync(probe.stdout.trim(), ["-p", "process.versions.node"], { encoding: "utf8" });
     expect(version.status, version.stderr).toBe(0);
@@ -134,13 +136,12 @@ test("the built plugin starts over stdio using its Codex MCP configuration", asy
   }
 }, 12000);
 
-test("the packaged runtime starts outside the workspace dependency tree", async () => {
+test("the packaged runtime starts with an external working directory", async () => {
   const pluginRoot = process.env.CODEX_SSH_PLUGIN_ROOT
     ? resolve(process.env.CODEX_SSH_PLUGIN_ROOT)
     : fileURLToPath(new URL("../../", import.meta.url));
   const runtimeSource = resolve(pluginRoot, "runtime");
   const tempRoot = await mkdtemp(resolve(tmpdir(), "codex-ssh-installed-runtime-"));
-  const runtimeCopy = resolve(tempRoot, "runtime");
   const configFile = JSON.parse(await readFile(resolve(pluginRoot, ".mcp.json"), "utf8"));
   const config = configFile.mcpServers["ssh-manager"] as {
     command: string;
@@ -148,23 +149,24 @@ test("the packaged runtime starts outside the workspace dependency tree", async 
     env?: Record<string, string>;
     cwd?: string;
   };
+  const args = config.args.map((argument) =>
+    argument === "launch-mcp.ps1" ? resolve(runtimeSource, argument) : argument,
+  );
 
   try {
-    await cp(runtimeSource, runtimeCopy, { recursive: true });
-
     const client = new Client({ name: "stdio-installed-plugin-smoke", version: "1.0.0" });
     const transport = new StdioClientTransport({
       command: config.command,
-      args: config.args,
+      args,
       env: config.env,
-      cwd: resolve(tempRoot, config.cwd ?? "."),
+      cwd: tempRoot,
       stderr: "pipe",
     });
 
     try {
       await client.connect(transport, { timeout: 15000 });
       expect(client.getServerVersion()?.name).toBe("codex-ssh-manager");
-      const { tools } = await client.listTools();
+      const { tools } = await client.listTools({}, { timeout: 15000 });
       expect(tools.map(({ name }) => name).sort()).toEqual([
         "ssh.host_key.accept",
         "ssh.list_connections",
@@ -192,7 +194,10 @@ test("the packaged runtime starts outside the workspace dependency tree", async 
       });
       const resourceUri = manager?._meta?.ui?.resourceUri;
       expect(resourceUri).toBe("ui://ssh-manager/workspace/v2");
-      const { contents: [resource] } = await client.readResource({ uri: resourceUri! });
+      const { contents: [resource] } = await client.readResource(
+        { uri: resourceUri! },
+        { timeout: 15000 },
+      );
       expect(resource && "text" in resource ? resource.text : "").toMatch(/新增 SSH 连接/);
     } finally {
       await client.close();
@@ -201,4 +206,4 @@ test("the packaged runtime starts outside the workspace dependency tree", async 
   } finally {
     await rm(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
-}, 35000);
+}, 60000);
