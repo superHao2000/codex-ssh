@@ -26,6 +26,7 @@ coverage/
 # Local agent and editor state
 .superpowers/
 .codex/
+.openidea/
 .idea/
 .vscode/
 
