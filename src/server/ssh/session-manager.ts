@@ -315,5 +315,3 @@ function writeSequencedInput(session: TerminalSession, sequence: number, data: s
   session.channel.write(data);
   session.nextInputSequence = sequence + 1;
 }
-
-\n

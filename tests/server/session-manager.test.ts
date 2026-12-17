@@ -210,5 +210,3 @@ const testVault = {
   async protect(value: unknown) { return Buffer.from(JSON.stringify(value)).toString("base64"); },
   async unprotect(value: string) { return JSON.parse(Buffer.from(value, "base64").toString("utf8")); },
 };
-
-\n

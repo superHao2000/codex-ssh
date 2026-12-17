@@ -192,5 +192,3 @@ function validateAgentCommand(command: string, timeoutMs: number, maxOutputBytes
     throw new Error("Command output limit must be from 1024 to 4194304 bytes");
   }
 }
-
-\n

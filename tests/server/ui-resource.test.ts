@@ -51,5 +51,3 @@ async function withClient(
     await server.close();
   }
 }
-
-\n
