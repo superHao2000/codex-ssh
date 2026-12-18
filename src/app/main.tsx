@@ -11,7 +11,7 @@ if (!root) {
   throw new Error("找不到 SSH 管理器页面根节点");
 }
 
-const bridge = new McpApp({ name: "codex-ssh-manager", version: "0.2.2" });
+const bridge = new McpApp({ name: "codex-ssh-manager", version: "1.0.0" });
 new OpenAIExtensions(bridge);
 
 createRoot(root).render(root.dataset.view === "secret-card"

@@ -1,6 +1,6 @@
 {
   "name": "ssh-manager",
-  "version": "0.2.2",
+  "version": "1.0.0",
   "description": "在 Codex 侧栏中保存 SSH 连接、打开终端并让 Agent 执行远程命令。",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",

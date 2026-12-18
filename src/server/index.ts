@@ -23,7 +23,7 @@ export type CreateServerOptions = {
 export function createServer(options: CreateServerOptions = {}): McpServer {
   const server = new McpServer({
     name: "codex-ssh-manager",
-    version: "0.2.2",
+    version: "1.0.0",
   });
   const profiles = new ProfileStore(options.profilePath ?? defaultProfileStorePath(), options.vault ?? createWindowsCredentialVault());
   const hostKeys = new HostKeyStore(options.hostKeyPath ?? defaultHostKeyStorePath());
