@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches-ignore:
+      - plugin-dist
+    tags-ignore:
+      - "v*"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows build and tests
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install chromium
+
+      - name: Type-check
+        run: pnpm lint
+
+      - name: Build plugin runtime
+        run: pnpm build
+
+      - name: Validate plugin package
+        run: pnpm validate-package
+
+      - name: Run unit and integration tests
+        run: pnpm exec vitest run --dir tests --no-file-parallelism
+
+      - name: Run end-to-end tests
+        run: pnpm e2e

@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "ssh-manager": {
+      "type": "stdio",
+      "command": "powershell.exe",
+      "args": [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "launch-mcp.ps1"
+      ],
+      "env": { "PATHEXT": ".COM;.EXE;.BAT;.CMD" },
+      "cwd": "runtime"
+    }
+  }
+}

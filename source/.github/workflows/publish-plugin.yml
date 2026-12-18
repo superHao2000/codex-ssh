@@ -1,0 +1,286 @@
+name: Build and publish installable plugin
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: Optional version to exercise release packaging without publishing
+        required: false
+        type: string
+  push:
+    branches:
+      - "**"
+    paths:
+      - "releases/*.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Read release note
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    outputs:
+      note_path: ${{ steps.release.outputs.notePath }}
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
+    steps:
+      - name: Check out source history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Find the changed release note
+        id: release
+        shell: bash
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_BEFORE" =~ ^0+$ ]]; then
+            changed_files="$(git ls-tree -r --name-only "$COMMIT_SHA" | awk '{print "A\t" $0}')"
+          else
+            changed_files="$(git diff --name-status "$EVENT_BEFORE" "$COMMIT_SHA")"
+          fi
+
+          mapfile -t release_note_changes < <(
+            printf '%s\n' "$changed_files" |
+              awk '($1 == "A" || $1 == "M" || $1 ~ /^R/) && $2 ~ /^releases\/.*\.md$/ { print $1 "\t" $2 }'
+          )
+          if [[ "${#release_note_changes[@]}" -ne 1 ]]; then
+            echo "A push to the default branch must add exactly one release note. Deletions are allowed." >&2
+            printf 'Added or modified release note files: %s\n' "${release_note_changes[*]-<none>}" >&2
+            exit 1
+          fi
+
+          IFS=$'\t' read -r change_status note_path <<< "${release_note_changes[0]}"
+          if [[ "$change_status" != "A" ]]; then
+            echo "The release note that selects the version must be a newly added file." >&2
+            exit 1
+          fi
+          if [[ ! "$note_path" =~ ^releases/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\.md$ ]]; then
+            echo "Release note path must use releases/vMAJOR.MINOR.PATCH[-PRERELEASE].md." >&2
+            exit 1
+          fi
+
+          metadata="$(node scripts/validate-release-note.mjs "$note_path")"
+          node --input-type=module - "$metadata" >> "$GITHUB_OUTPUT" <<'NODE'
+          const metadata = JSON.parse(process.argv[2]);
+          for (const [key, value] of Object.entries(metadata)) {
+            console.log(`${key}=${value}`);
+          }
+          NODE
+
+          tag="$(node --input-type=module -e 'console.log(JSON.parse(process.argv[1]).tag)' "$metadata")"
+          if git ls-remote --exit-code --refs origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "Release tag $tag already exists. Release note files are immutable after publication." >&2
+            exit 1
+          fi
+
+  build:
+    name: Test and package Windows plugin
+    if: >-
+      always() &&
+      (
+      github.event_name == 'workflow_dispatch' ||
+      needs.prepare.result == 'success'
+      )
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Apply release version to build workspace
+        if: github.event_name == 'push' || inputs.release_version != ''
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version || inputs.release_version }}
+        run: node scripts/apply-release-version.mjs $env:RELEASE_VERSION
+
+      - name: Verify release metadata
+        if: github.event_name == 'push'
+        shell: pwsh
+        env:
+          RELEASE_NOTE: ${{ needs.prepare.outputs.note_path }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $metadata = node scripts/validate-release-note.mjs $env:RELEASE_NOTE | ConvertFrom-Json
+          if ($metadata.tag -ne $env:RELEASE_TAG -or $metadata.version -ne $env:RELEASE_VERSION) {
+            throw "Release metadata changed between preparation and build."
+          }
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install chromium
+
+      - name: Type-check
+        run: pnpm lint
+
+      - name: Build and run unit and integration tests
+        run: pnpm test
+
+      - name: Validate packaged plugin
+        run: pnpm validate-package
+
+      - name: Run sidebar end-to-end test
+        run: pnpm e2e
+
+      - name: Stage installable marketplace
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $marketplace = Join-Path $env:RUNNER_TEMP "codex-ssh-marketplace"
+          $pluginUpload = Join-Path $env:RUNNER_TEMP "codex-ssh-plugin-upload"
+          node scripts/package-release.mjs $marketplace $pluginUpload
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $marketplaceArchive = Join-Path $env:RUNNER_TEMP "codex-ssh-marketplace-windows-x64.zip"
+          $pluginArchive = Join-Path $env:RUNNER_TEMP "codex-ssh-plugin-windows-x64.zip"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($marketplace, $marketplaceArchive, [System.IO.Compression.CompressionLevel]::Fastest, $false)
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($pluginUpload, $pluginArchive, [System.IO.Compression.CompressionLevel]::Fastest, $false)
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($pluginArchive)
+          try {
+            if ($zip.Entries.Count -gt 5000) { throw "Plugin ZIP exceeds the 5,000-entry upload limit." }
+            if ((Get-Item -LiteralPath $pluginArchive).Length -gt 100MB) { throw "Plugin ZIP exceeds the 100 MB upload limit." }
+            $names = @($zip.Entries | ForEach-Object FullName)
+            foreach ($required in @('ssh-manager/.codex-plugin/plugin.json', 'ssh-manager/.mcp.json', 'ssh-manager/runtime/dist/server/index.js', 'ssh-manager/LICENSE', 'ssh-manager/source/pnpm-lock.yaml')) {
+              if ($names -notcontains $required) { throw "Plugin ZIP is missing $required." }
+            }
+            if (@($names | Where-Object { -not $_.StartsWith('ssh-manager/') }).Count) { throw "Plugin ZIP must have exactly one top-level plugin directory." }
+          } finally {
+            $zip.Dispose()
+          }
+
+      - name: Save Codex plugin ZIP for direct upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-ssh-plugin-zip
+          path: ${{ runner.temp }}/codex-ssh-plugin-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          include-hidden-files: true
+
+      - name: Save GitHub marketplace ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-ssh-marketplace-zip
+          path: ${{ runner.temp }}/codex-ssh-marketplace-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          include-hidden-files: true
+
+      - name: Save GitHub marketplace folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-ssh-marketplace
+          path: ${{ runner.temp }}/codex-ssh-marketplace
+          if-no-files-found: error
+          retention-days: 14
+          include-hidden-files: true
+
+  publish:
+    name: Publish GitHub Release
+    if: >-
+      always() &&
+      github.event_name == 'push' &&
+      needs.prepare.result == 'success' &&
+      needs.build.result == 'success'
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Create annotated version tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_NOTE: ${{ needs.prepare.outputs.note_path }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          node scripts/apply-release-version.mjs "$RELEASE_VERSION"
+          git add package.json plugin.json .codex-plugin/plugin.json src/server/index.ts src/app/main.tsx
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: set release version $RELEASE_TAG"
+          fi
+          git tag -a "$RELEASE_TAG" HEAD --cleanup=verbatim -F "$RELEASE_NOTE"
+          git push origin "$RELEASE_TAG"
+
+      - name: Download GitHub marketplace
+        uses: actions/download-artifact@v4
+        with:
+          name: codex-ssh-marketplace
+          path: ${{ runner.temp }}/codex-ssh-marketplace
+
+      - name: Download plugin ZIP
+        uses: actions/download-artifact@v4
+        with:
+          name: codex-ssh-plugin-zip
+          path: ${{ runner.temp }}
+
+      - name: Download marketplace ZIP
+        uses: actions/download-artifact@v4
+        with:
+          name: codex-ssh-marketplace-zip
+          path: ${{ runner.temp }}
+
+      - name: Publish GitHub marketplace branch
+        if: ${{ needs.prepare.outputs.prerelease != 'true' }}
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: plugin-dist
+          publish_dir: ${{ runner.temp }}/codex-ssh-marketplace
+
+      - name: Attach installable ZIPs to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: Codex SSH ${{ needs.prepare.outputs.tag }}
+          files: |
+            ${{ runner.temp }}/codex-ssh-plugin-windows-x64.zip
+            ${{ runner.temp }}/codex-ssh-marketplace-windows-x64.zip
+          body_path: ${{ needs.prepare.outputs.note_path }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          prerelease: ${{ needs.prepare.outputs.prerelease }}

@@ -1,0 +1,18 @@
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+  categories:
+    - title: 新增功能
+      labels:
+        - feature
+        - feat
+        - enhancement
+    - title: 问题修复
+      labels:
+        - fix
+        - bug
+        - bugfix
+    - title: 其他改动
+      labels:
+        - "*"

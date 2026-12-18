@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "ssh-manager": {
+      "type": "stdio",
+      "command": "powershell.exe",
+      "args": [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${PLUGIN_ROOT}/runtime/launch-mcp.ps1"
+      ],
+      "env": { "PATHEXT": ".COM;.EXE;.BAT;.CMD" },
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}
