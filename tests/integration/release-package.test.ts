@@ -78,9 +78,11 @@ test("user release ships a marketplace and a single-root upload ZIP package with
     ]) await access(resolve(plugin, path));
     expect(await readFile(resolve(output, "LICENSE"), "utf8"))
       .toBe(await readFile(resolve(repositoryRoot, "LICENSE"), "utf8"));
+    const releaseNotePaths = (await readdir(resolve(repositoryRoot, "releases")))
+      .map((name) => `releases/${name}`);
     for (const path of [
       "pnpm-lock.yaml", "scripts/package-release.mjs", "docs/releasing.md",
-      "releases/v0.2.2.md",
+      ...releaseNotePaths,
       "src/server/index.ts", "tests/integration/release-package.test.ts",
       "scripts/build-runtime.mjs",
     ]) {

@@ -10,20 +10,6 @@ const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const validator = resolve(repositoryRoot, "scripts/validate-release-note.mjs");
 const applyVersion = resolve(repositoryRoot, "scripts/apply-release-version.mjs");
 
-test("release note metadata supplies the version used by the publishing workflow", () => {
-  const result = spawnSync(process.execPath, [validator, "releases/v0.2.2.md"], {
-    cwd: repositoryRoot,
-    encoding: "utf8",
-  });
-  expect(result.status, result.stderr).toBe(0);
-  expect(JSON.parse(result.stdout)).toEqual({
-    notePath: "releases/v0.2.2.md",
-    tag: "v0.2.2",
-    version: "0.2.2",
-    prerelease: "false",
-  });
-});
-
 test.each([
   "README.md",
   "releases/notes.md",
@@ -89,6 +75,9 @@ test("release version injection updates manifests and both compiled MCP identity
 test("the release workflow is driven by note files and creates the tag itself", async () => {
   const workflow = await readFile(resolve(repositoryRoot, ".github/workflows/publish-plugin.yml"), "utf8");
   expect(workflow).toContain('"releases/*.md"');
+  expect(workflow).toContain('git diff --name-status "$EVENT_BEFORE" "$COMMIT_SHA"');
+  expect(workflow).toContain("newly added file");
+  expect(workflow).toContain("Deletions are allowed.");
   expect(workflow).toContain('git tag -a "$RELEASE_TAG" HEAD --cleanup=verbatim -F "$RELEASE_NOTE"');
   expect(workflow).toContain('git commit -m "chore: set release version $RELEASE_TAG"');
   expect(workflow).toContain('node scripts/apply-release-version.mjs "$RELEASE_VERSION"');

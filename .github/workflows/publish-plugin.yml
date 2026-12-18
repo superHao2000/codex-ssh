@@ -47,22 +47,31 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$EVENT_BEFORE" =~ ^0+$ ]]; then
-            changed_files="$(git ls-tree -r --name-only "$COMMIT_SHA")"
+            changed_files="$(git ls-tree -r --name-only "$COMMIT_SHA" | awk '{print "A\t" $0}')"
           else
-            changed_files="$(git diff --name-only "$EVENT_BEFORE" "$COMMIT_SHA")"
+            changed_files="$(git diff --name-status "$EVENT_BEFORE" "$COMMIT_SHA")"
           fi
 
-          mapfile -t release_notes < <(
+          mapfile -t release_note_changes < <(
             printf '%s\n' "$changed_files" |
-              grep -E '^releases/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\.md$' || true
+              awk '($1 == "A" || $1 == "M" || $1 ~ /^R/) && $2 ~ /^releases\/.*\.md$/ { print $1 "\t" $2 }'
           )
-          if [[ "${#release_notes[@]}" -ne 1 ]]; then
-            echo "A push to the default branch must change exactly one release note file." >&2
-            printf 'Changed release note files: %s\n' "${release_notes[*]-<none>}" >&2
+          if [[ "${#release_note_changes[@]}" -ne 1 ]]; then
+            echo "A push to the default branch must add exactly one release note. Deletions are allowed." >&2
+            printf 'Added or modified release note files: %s\n' "${release_note_changes[*]-<none>}" >&2
             exit 1
           fi
 
-          note_path="${release_notes[0]}"
+          IFS=$'\t' read -r change_status note_path <<< "${release_note_changes[0]}"
+          if [[ "$change_status" != "A" ]]; then
+            echo "The release note that selects the version must be a newly added file." >&2
+            exit 1
+          fi
+          if [[ ! "$note_path" =~ ^releases/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\.md$ ]]; then
+            echo "Release note path must use releases/vMAJOR.MINOR.PATCH[-PRERELEASE].md." >&2
+            exit 1
+          fi
+
           metadata="$(node scripts/validate-release-note.mjs "$note_path")"
           node --input-type=module - "$metadata" >> "$GITHUB_OUTPUT" <<'NODE'
           const metadata = JSON.parse(process.argv[2]);
