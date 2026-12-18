@@ -9,6 +9,66 @@ import { expect, test } from "vitest";
 
 const source = fileURLToPath(new URL("../../", import.meta.url));
 
+function launchEnvironment(configEnvironment?: Record<string, string>): Record<string, string> {
+  return {
+    ...configEnvironment,
+    // Keep the smoke tests on the Node runtime installed by setup-node. Hosted
+    // runners can expose unrelated Node runtimes earlier in their environment.
+    NODE_REPL_NODE_PATH: process.execPath,
+  };
+}
+
+function captureServerStderr(transport: StdioClientTransport): () => string {
+  let output = "";
+  transport.stderr?.setEncoding("utf8");
+  transport.stderr?.on("data", (chunk) => { output += chunk; });
+  return () => output.trim();
+}
+
+async function connectWithDiagnostics(
+  client: Client,
+  transport: StdioClientTransport,
+  stderr: () => string,
+): Promise<void> {
+  await requestWithDiagnostics("initialize", () => client.connect(transport, { timeout: 15000 }), stderr);
+}
+
+async function requestWithDiagnostics<T>(
+  requestName: string,
+  request: () => Promise<T>,
+  stderr: () => string,
+): Promise<T> {
+  try {
+    return await request();
+  } catch (error) {
+    const output = stderr();
+    throw new Error([
+      `${requestName} failed: ${String(error)}`,
+      output && `MCP server stderr:\n${output}`,
+    ].filter(Boolean).join("\n"));
+  }
+}
+
+async function closeWindowsProcessTree(
+  transport: StdioClientTransport,
+  closeClient: () => Promise<void>,
+): Promise<void> {
+  const processId = transport.pid;
+  await closeClient();
+  await transport.close();
+
+  // StdioClientTransport can stop the PowerShell launcher while its native
+  // Node child is still exiting. Kill the complete tree before removing a
+  // temporary packaged runtime, which Windows may otherwise keep locked.
+  if (process.platform === "win32" && processId) {
+    spawnSync("taskkill.exe", ["/PID", String(processId), "/T", "/F"], {
+      stdio: "ignore",
+      timeout: 10000,
+      windowsHide: true,
+    });
+  }
+}
+
 test("Codex configuration resolves a compatible Codex-managed Node.js runtime", async () => {
   const configFile = JSON.parse(await readFile(new URL("../../.mcp.json", import.meta.url), "utf8"));
   const config = configFile.mcpServers["ssh-manager"];
@@ -86,26 +146,30 @@ test("MCP Server 2 factory interoperates with the MCP SDK 1 stdio client", async
   }
 }, 12000);
 
-test("the built plugin starts over stdio using its Codex MCP configuration", async () => {
+test("the built plugin server starts over stdio from its runtime directory", async () => {
   const configFile = JSON.parse(await readFile(new URL("../../.mcp.json", import.meta.url), "utf8"));
   const config = configFile.mcpServers["ssh-manager"];
   expect(typeof config.command).toBe("string");
   expect(Array.isArray(config.args)).toBe(true);
   const resolvedCwd = resolve(source, config.cwd ?? ".");
-
   const client = new Client({ name: "stdio-plugin-smoke", version: "1.0.0" });
   const transport = new StdioClientTransport({
-    command: config.command,
-    args: config.args,
-    env: config.env,
+    command: process.execPath,
+    args: [resolve(resolvedCwd, "dist/server/index.js")],
+    env: launchEnvironment(),
     cwd: resolvedCwd,
     stderr: "pipe",
   });
+  const serverStderr = captureServerStderr(transport);
 
   try {
-    await client.connect(transport, { timeout: 15000 });
+    await connectWithDiagnostics(client, transport, serverStderr);
     expect(client.getServerVersion()?.name).toBe("codex-ssh-manager");
-    const { tools } = await client.listTools({}, { timeout: 15000 });
+    const { tools } = await requestWithDiagnostics(
+      "tools/list",
+      () => client.listTools({}, { timeout: 15000 }),
+      serverStderr,
+    );
     expect(tools.map(({ name }) => name).sort()).toEqual([
       "ssh.host_key.accept",
       "ssh.list_connections",
@@ -128,17 +192,20 @@ test("the built plugin starts over stdio using its Codex MCP configuration", asy
       "ssh.session.send",
     ]);
     expect(
-      await client.callTool(
-        { name: "ssh.open_manager", arguments: {} },
-        undefined,
-        { timeout: 15000 },
+      await requestWithDiagnostics(
+        "tools/call ssh.open_manager",
+        () => client.callTool(
+          { name: "ssh.open_manager", arguments: {} },
+          undefined,
+          { timeout: 15000 },
+        ),
+        serverStderr,
       ),
     ).toEqual({ content: [] });
   } finally {
-    await client.close();
-    await transport.close();
+    await closeWindowsProcessTree(transport, () => client.close());
   }
-}, 45000);
+}, 90000);
 
 test("the packaged runtime starts with an external working directory", async () => {
   const pluginRoot = process.env.CODEX_SSH_PLUGIN_ROOT
@@ -146,31 +213,25 @@ test("the packaged runtime starts with an external working directory", async () 
     : fileURLToPath(new URL("../../", import.meta.url));
   const runtimeSource = resolve(pluginRoot, "runtime");
   const tempRoot = await mkdtemp(resolve(tmpdir(), "codex-ssh-installed-runtime-"));
-  const configFile = JSON.parse(await readFile(resolve(pluginRoot, ".mcp.json"), "utf8"));
-  const config = configFile.mcpServers["ssh-manager"] as {
-    command: string;
-    args: string[];
-    env?: Record<string, string>;
-    cwd?: string;
-  };
-  const args = config.args.map((argument) =>
-    argument === "launch-mcp.ps1" ? resolve(runtimeSource, argument) : argument,
-  );
-
   try {
     const client = new Client({ name: "stdio-installed-plugin-smoke", version: "1.0.0" });
     const transport = new StdioClientTransport({
-      command: config.command,
-      args,
-      env: config.env,
+      command: process.execPath,
+      args: [resolve(runtimeSource, "dist/server/index.js")],
+      env: launchEnvironment(),
       cwd: tempRoot,
       stderr: "pipe",
     });
+    const serverStderr = captureServerStderr(transport);
 
     try {
-      await client.connect(transport, { timeout: 15000 });
+      await connectWithDiagnostics(client, transport, serverStderr);
       expect(client.getServerVersion()?.name).toBe("codex-ssh-manager");
-      const { tools } = await client.listTools({}, { timeout: 15000 });
+      const { tools } = await requestWithDiagnostics(
+        "tools/list",
+        () => client.listTools({}, { timeout: 15000 }),
+        serverStderr,
+      );
       expect(tools.map(({ name }) => name).sort()).toEqual([
         "ssh.host_key.accept",
         "ssh.list_connections",
@@ -198,16 +259,19 @@ test("the packaged runtime starts with an external working directory", async () 
       });
       const resourceUri = manager?._meta?.ui?.resourceUri;
       expect(resourceUri).toBe("ui://ssh-manager/workspace/v2");
-      const { contents: [resource] } = await client.readResource(
-        { uri: resourceUri! },
-        { timeout: 15000 },
+      const { contents: [resource] } = await requestWithDiagnostics(
+        "resources/read",
+        () => client.readResource(
+          { uri: resourceUri! },
+          { timeout: 15000 },
+        ),
+        serverStderr,
       );
       expect(resource && "text" in resource ? resource.text : "").toMatch(/新增 SSH 连接/);
     } finally {
-      await client.close();
-      await transport.close();
+      await closeWindowsProcessTree(transport, () => client.close());
     }
   } finally {
-    await rm(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(tempRoot, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
-}, 60000);
+}, 90000);

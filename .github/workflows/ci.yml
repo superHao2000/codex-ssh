@@ -47,7 +47,7 @@ jobs:
         run: pnpm validate-package
 
       - name: Run unit and integration tests
-        run: pnpm exec vitest run --dir tests
+        run: pnpm exec vitest run --dir tests --no-file-parallelism
 
       - name: Run end-to-end tests
         run: pnpm e2e
