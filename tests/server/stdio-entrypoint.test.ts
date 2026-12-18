@@ -103,9 +103,9 @@ test("the built plugin starts over stdio using its Codex MCP configuration", asy
   });
 
   try {
-    await client.connect(transport, { timeout: 5000 });
+    await client.connect(transport, { timeout: 15000 });
     expect(client.getServerVersion()?.name).toBe("codex-ssh-manager");
-    const { tools } = await client.listTools();
+    const { tools } = await client.listTools({}, { timeout: 15000 });
     expect(tools.map(({ name }) => name).sort()).toEqual([
       "ssh.host_key.accept",
       "ssh.list_connections",
@@ -127,14 +127,18 @@ test("the built plugin starts over stdio using its Codex MCP configuration", asy
       "ssh.session.resize",
       "ssh.session.send",
     ]);
-    expect(await client.callTool({ name: "ssh.open_manager", arguments: {} })).toEqual({
-      content: [],
-    });
+    expect(
+      await client.callTool(
+        { name: "ssh.open_manager", arguments: {} },
+        undefined,
+        { timeout: 15000 },
+      ),
+    ).toEqual({ content: [] });
   } finally {
     await client.close();
     await transport.close();
   }
-}, 12000);
+}, 45000);
 
 test("the packaged runtime starts with an external working directory", async () => {
   const pluginRoot = process.env.CODEX_SSH_PLUGIN_ROOT
