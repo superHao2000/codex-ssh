@@ -38,12 +38,16 @@ const portableManifest = JSON.parse(await readFile(resolve(pluginSource, "plugin
 const codexManifest = JSON.parse(
   await readFile(resolve(pluginSource, ".codex-plugin/plugin.json"), "utf8"),
 );
+const requestedVersion = process.env.RELEASE_VERSION;
 
 if (sourcePackage.license !== "GPL-3.0-only") {
   throw new Error(`Expected GPL-3.0-only package metadata, received ${sourcePackage.license}.`);
 }
 if (sourcePackage.version !== portableManifest.version || sourcePackage.version !== codexManifest.version) {
   throw new Error("Plugin manifest versions do not match the package version.");
+}
+if (requestedVersion && sourcePackage.version !== requestedVersion) {
+  throw new Error(`Build workspace has version ${sourcePackage.version}, expected ${requestedVersion}.`);
 }
 
 for (const generatedPath of ["dist/server/index.js", "dist/ui/app.js", "runtime/dist/server/index.js", "runtime/LICENSE"]) {

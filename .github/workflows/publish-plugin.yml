@@ -2,6 +2,11 @@ name: Build and publish installable plugin
 
 on:
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: Optional version to exercise release packaging without publishing
+        required: false
+        type: string
   push:
     branches:
       - "**"
@@ -98,15 +103,23 @@ jobs:
           node-version: 24
           cache: pnpm
 
+      - name: Apply release version to build workspace
+        if: github.event_name == 'push' || inputs.release_version != ''
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version || inputs.release_version }}
+        run: node scripts/apply-release-version.mjs $env:RELEASE_VERSION
+
       - name: Verify release metadata
         if: github.event_name == 'push'
         shell: pwsh
         env:
           RELEASE_NOTE: ${{ needs.prepare.outputs.note_path }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           $metadata = node scripts/validate-release-note.mjs $env:RELEASE_NOTE | ConvertFrom-Json
-          if ($metadata.tag -ne $env:RELEASE_TAG) {
+          if ($metadata.tag -ne $env:RELEASE_TAG -or $metadata.version -ne $env:RELEASE_VERSION) {
             throw "Release metadata changed between preparation and build."
           }
 
@@ -130,6 +143,8 @@ jobs:
 
       - name: Stage installable marketplace
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           $marketplace = Join-Path $env:RUNNER_TEMP "codex-ssh-marketplace"
           $pluginUpload = Join-Path $env:RUNNER_TEMP "codex-ssh-plugin-upload"
@@ -199,16 +214,27 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
       - name: Create annotated version tag
         shell: bash
         env:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_NOTE: ${{ needs.prepare.outputs.note_path }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$RELEASE_TAG" "$GITHUB_SHA" --cleanup=verbatim -F "$RELEASE_NOTE"
+          node scripts/apply-release-version.mjs "$RELEASE_VERSION"
+          git add package.json plugin.json .codex-plugin/plugin.json src/server/index.ts src/app/main.tsx
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: set release version $RELEASE_TAG"
+          fi
+          git tag -a "$RELEASE_TAG" HEAD --cleanup=verbatim -F "$RELEASE_NOTE"
           git push origin "$RELEASE_TAG"
 
       - name: Download GitHub marketplace

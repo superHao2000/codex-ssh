@@ -84,7 +84,7 @@ SSH 密码和私钥由本机插件接收，并使用 Windows DPAPI 加密后保�
 
 - 代码提交和拉取请求由 CI 执行构建与测试。
 - 在 GitHub Actions 中手动运行 `Build and publish installable plugin` 可下载测试用的插件 ZIP、市场 ZIP 和市场目录，不会发布正式版本。
-- 创建 `releases/v0.2.2.md`，并同步更新三个插件版本清单后推送到默认分支，工作流会自动测试、打包、创建 `v0.2.2` 标签和 GitHub Release。稳定版同时更新 `plugin-dist` 市场分支，预发布版只生成 Release。
+- 只需新增 `releases/vMAJOR.MINOR.PATCH.md` 版本说明并推送到默认分支。工作流会从文件名读取版本，在 GitHub runner 上同步清单和运行时代码，再自动测试、打包并创建对应标签和 GitHub Release。稳定版同时更新 `plugin-dist` 市场分支，预发布版只生成 Release。
 - GitHub Release 附带供插件页面上传的 `codex-ssh-plugin-windows-x64.zip`，以及备用的市场 ZIP。两个包都包含运行所需的生产依赖、GPL 许可证和对应源码。维护者操作说明见[发布指南](docs/releasing.md)。
 
 ## 项目结构

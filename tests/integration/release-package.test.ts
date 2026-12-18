@@ -22,6 +22,24 @@ test("release packaging refuses to write into the source repository", () => {
   expect(result.stderr).toContain("outside the source repository");
 });
 
+test("release packaging refuses a version different from the prepared release version", async () => {
+  const fixture = await mkdtemp(resolve(tmpdir(), "codex-ssh-release-version-mismatch-"));
+  try {
+    const result = spawnSync(process.execPath, [
+      packageScript,
+      resolve(fixture, "marketplace"),
+      resolve(fixture, "plugin"),
+    ], {
+      encoding: "utf8",
+      env: { ...process.env, RELEASE_VERSION: "99.99.99" },
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("expected 99.99.99");
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+}, 15000);
+
 test("user release ships a marketplace and a single-root upload ZIP package with source and runtime", async () => {
   const fixture = await mkdtemp(resolve(tmpdir(), "codex-ssh-user-release-"));
   const output = resolve(fixture, "marketplace");
@@ -39,6 +57,21 @@ test("user release ships a marketplace and a single-root upload ZIP package with
     const marketplace = JSON.parse(await readFile(resolve(output, ".agents/plugins/marketplace.json"), "utf8"));
     const plugin = resolve(output, marketplace.plugins[0].source.path);
     expect(plugin).toBe(resolve(output, "plugins/ssh-manager"));
+    const sourcePackage = JSON.parse(await readFile(resolve(output, "source/package.json"), "utf8"));
+    const packageManifest = JSON.parse(await readFile(resolve(plugin, "package.json"), "utf8"));
+    const portableManifest = JSON.parse(await readFile(resolve(plugin, "plugin.json"), "utf8"));
+    const codexManifest = JSON.parse(await readFile(resolve(plugin, ".codex-plugin/plugin.json"), "utf8"));
+    const runtimePackage = JSON.parse(await readFile(resolve(plugin, "runtime/package.json"), "utf8"));
+    expect(packageManifest.version).toBe(sourcePackage.version);
+    expect(portableManifest.version).toBe(sourcePackage.version);
+    expect(codexManifest.version).toBe(sourcePackage.version);
+    expect(runtimePackage.version).toBe(sourcePackage.version);
+    expect(await readFile(resolve(plugin, "runtime/dist/server/index.js"), "utf8"))
+      .toContain(sourcePackage.version);
+    expect(await readFile(resolve(plugin, "runtime/dist/ui/app.js"), "utf8"))
+      .toContain(sourcePackage.version);
+    expect(await readFile(resolve(output, "SOURCE.md"), "utf8"))
+      .toContain("Codex SSH " + sourcePackage.version);
     for (const path of [
       ".codex-plugin/plugin.json", ".mcp.json", "mcp.json", "skills/ssh-manager/SKILL.md",
       "runtime/node_modules/ssh2/package.json", "runtime/dist/ui/app.js",
@@ -63,6 +96,10 @@ test("user release ships a marketplace and a single-root upload ZIP package with
 
     expect(await readdir(upload)).toEqual(["ssh-manager"]);
     const uploadPlugin = resolve(upload, "ssh-manager");
+    const uploadManifest = JSON.parse(await readFile(resolve(uploadPlugin, ".codex-plugin/plugin.json"), "utf8"));
+    const uploadRuntimeManifest = JSON.parse(await readFile(resolve(uploadPlugin, "runtime/package.json"), "utf8"));
+    expect(uploadManifest.version).toBe(sourcePackage.version);
+    expect(uploadRuntimeManifest.version).toBe(sourcePackage.version);
     const uploadEntries = await readdir(upload, { recursive: true, withFileTypes: true });
     expect(uploadEntries.filter((entry) => entry.isFile()).length).toBeLessThanOrEqual(5000);
     const dependencyEntries = await readdir(resolve(uploadPlugin, "runtime/node_modules"), { recursive: true });
